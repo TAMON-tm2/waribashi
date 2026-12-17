@@ -5,6 +5,7 @@ import { Animated, Dimensions, PanResponder, Platform, Pressable, ScrollView, St
 import Svg, { ClipPath, Defs, G, Line, Polygon, Polyline } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
+import { LangToggle, useDocTitle, useLang } from './lang';
 
 const KEY = 'waribashi:v1';
 const H = Math.min(440, Math.round(Dimensions.get('window').height * 0.5)); // 箸の長さ
@@ -63,45 +64,87 @@ function snap(st) {
   extend(st, H, 0, slope);
 }
 
-// 割り方で性格診断（上から順に当てはまったものになる）
+// 割り方で性格診断（上から順に当てはまったものになる）。name（日本語）は記録のキーにも使う
 const TYPES = [
   { name: '豪快チャレンジャー', emoji: '💥', test: (m) => m.broke,
-    text: '思い切りのよさはピカイチ。細かいことは気にせず前へ進み、失敗も笑い話に変えられる人です。' },
+    text: '思い切りのよさはピカイチ。細かいことは気にせず前へ進み、失敗も笑い話に変えられる人です。',
+    en: ['Bold Challenger', "Fearless and decisive. You don't sweat the details, and you can turn any mishap into a good story."] },
   { name: 'せっかち決断派', emoji: '⚡', test: (m) => m.early,
-    text: '途中で手を離して、あとは勢いにおまかせ。決めるのが早く、結果は運と流れに任せられる人です。' },
+    text: '途中で手を離して、あとは勢いにおまかせ。決めるのが早く、結果は運と流れに任せられる人です。',
+    en: ['Quick Decider', 'You let go halfway and trusted the momentum. You decide fast and let luck and flow handle the rest.'] },
   { name: '職人肌の完璧主義', emoji: '🔨', test: (m) => m.score >= 95 && m.corr >= 25,
-    text: '木目を読み、指でこまめに直しながら仕上げました。手間を惜しまず、納得いくまで突きつめる人です。' },
+    text: '木目を読み、指でこまめに直しながら仕上げました。手間を惜しまず、納得いくまで突きつめる人です。',
+    en: ['Meticulous Craftsperson', 'You read the grain and kept correcting as you went. You take the time to get things exactly right.'] },
   { name: '天性の強運', emoji: '🍀', test: (m) => m.score >= 95,
-    text: 'ほとんど何もしていないのに、きれいに割れました。自然体でいるだけで、物事がうまく回る人です。' },
+    text: 'ほとんど何もしていないのに、きれいに割れました。自然体でいるだけで、物事がうまく回る人です。',
+    en: ['Born Lucky', 'You barely did a thing, yet it split perfectly. Things just tend to go your way when you are yourself.'] },
   { name: '気配りしすぎ', emoji: '🌀', test: (m) => m.corr >= 50 && m.score < 75,
-    text: '指でたくさん直そうとして、かえってずれてしまいました。人に気を遣いすぎて疲れやすい、やさしい人です。' },
+    text: '指でたくさん直そうとして、かえってずれてしまいました。人に気を遣いすぎて疲れやすい、やさしい人です。',
+    en: ['Over-Considerate', 'You corrected so much that it drifted the other way. Kind-hearted, but caring for everyone can wear you out.'] },
   { name: 'スピード勝負派', emoji: '🏃', test: (m) => m.sec < 0.5,
-    text: 'あっという間に割り切りました。迷うより先に動き、テンポのよさでまわりを引っぱる人です。' },
+    text: 'あっという間に割り切りました。迷うより先に動き、テンポのよさでまわりを引っぱる人です。',
+    en: ['Speed Runner', 'Done in a flash. You act before you hesitate, and your pace pulls others along.'] },
   { name: 'じっくり慎重派', emoji: '🐢', test: (m) => m.sec > 2.5,
-    text: 'ゆっくり確かめながら割りました。石橋をたたいて渡る、まわりから信頼される人です。' },
+    text: 'ゆっくり確かめながら割りました。石橋をたたいて渡る、まわりから信頼される人です。',
+    en: ['Careful and Steady', 'You took your time and checked every step. People trust you because you never cut corners.'] },
   { name: '堅実バランス型', emoji: '⚖️', test: (m) => m.score >= 80,
-    text: '速さも仕上がりもちょうどよく、手堅くまとめました。何をやっても安定して結果を出せる人です。' },
+    text: '速さも仕上がりもちょうどよく、手堅くまとめました。何をやっても安定して結果を出せる人です。',
+    en: ['Reliable All-Rounder', 'Good speed, good finish. You deliver steady results whatever you do.'] },
   { name: 'おおらかマイペース型', emoji: '☁️', test: () => true,
-    text: '少しくらいいびつでも気にしません。自分のペースを大事にする、いっしょにいて楽な人です。' },
+    text: '少しくらいいびつでも気にしません。自分のペースを大事にする、いっしょにいて楽な人です。',
+    en: ['Easygoing Free Spirit', "A little unevenness doesn't bother you. You go at your own pace and are easy to be around."] },
 ];
 
+// 画面の言葉
+const T = {
+  ja: {
+    title: 'わりばし', docTitle: 'わりばし｜割るだけゲーム',
+    stats: (s) => `割った数 ${s.count} 膳　ベスト ${s.best} 点　神割り ${s.god} 回`,
+    res: { god: '神割り！', clean: 'きれいに割れた', ok: 'まあまあ', uneven: 'ちょっといびつ', broke: '折れちゃった…' },
+    brokeSub: '割れ目が横にそれました',
+    score: (n) => `${n} 点`, newBest: '　🎉 ベスト更新',
+    ratio: (l, r) => `左右の太さ ${l} : ${r}`,
+    hintStart: '割れ目を 上から下へ 指でなぞって割ろう', hintGo: 'そのまま下まで！',
+    hintSub: '木目のかたむきに引っぱられるので、指で逆へ寄せてまっすぐに',
+    cardHead: '割り方でわかる あなたの性格',
+    basis: (m) => `速さ ${m.sec.toFixed(1)} 秒・指で寄せた量 ${m.corr}・${m.early ? '途中で手を離した' : '最後までなぞった'}`,
+    top: (n, t, k) => `これまで ${n} 膳でいちばん多いのは「${t}」（${k} 回）`,
+    next: '次の割り箸',
+  },
+  en: {
+    title: 'Waribashi', docTitle: 'Waribashi | The chopstick-splitting game',
+    stats: (s) => `Split ${s.count}　Best ${s.best} pts　Perfect ${s.god}`,
+    res: { god: 'Perfect split!', clean: 'Clean split', ok: 'Not bad', uneven: 'A bit uneven', broke: 'Snapped…' },
+    brokeSub: 'The crack ran off the side',
+    score: (n) => `${n} pts`, newBest: '　🎉 New best',
+    ratio: (l, r) => `Left : right thickness  ${l} : ${r}`,
+    hintStart: 'Trace the crack from top to bottom to split it', hintGo: 'Keep going all the way!',
+    hintSub: 'The wood grain pulls the crack sideways — steer the other way to keep it straight',
+    cardHead: 'What your split says about you',
+    basis: (m) => `Speed ${m.sec.toFixed(1)}s · Steering ${m.corr} · ${m.early ? 'Let go early' : 'Traced to the end'}`,
+    top: (n, t, k) => `Most common in your ${n} splits: "${t}" (${k} times)`,
+    next: 'Next pair',
+  },
+};
+const typeName = (t, lang) => (lang === 'en' ? t.en[0] : t.name);
+const typeText = (t, lang) => (lang === 'en' ? t.en[1] : t.text);
+
+// 診断：言葉は表示のときに選ぶので、ここでは当てはまったタイプと材料だけ返す
 function diagnose(st, score) {
   const m = { broke: !!st.broke, early: st.early, score, corr: Math.round(st.corr), sec: st.t0 ? (st.t1 - st.t0) / 1000 : 0 };
-  const t = TYPES.find((x) => x.test(m));
-  const basis = `速さ ${m.sec.toFixed(1)} 秒・指で寄せた量 ${m.corr}・${m.early ? '途中で手を離した' : '最後までなぞった'}`;
-  return { ...t, basis };
+  return { t: TYPES.find((x) => x.test(m)), m };
 }
 
 function judge(st) {
-  if (st.broke) return { score: 0, title: '折れちゃった…', sub: '割れ目が横にそれました', ratio: null };
+  if (st.broke) return { score: 0, key: 'broke', ratio: null };
   const ps = st.pts.filter((p) => p.y >= NOTCH);
   const avg = ps.reduce((s, p) => s + Math.abs(p.x) / hw(p.y), 0) / ps.length;
   const end = ps[ps.length - 1];
   const endRel = Math.abs(end.x) / hw(H);
   const score = Math.max(0, Math.min(100, Math.round(100 - avg * 70 - endRel * 50)));
   const l = Math.round(((hw(H) + end.x) / (2 * hw(H))) * 100);
-  const title = score >= 95 ? '神割り！' : score >= 85 ? 'きれいに割れた' : score >= 65 ? 'まあまあ' : 'ちょっといびつ';
-  return { score, title, ratio: [l, 100 - l] };
+  const key = score >= 95 ? 'god' : score >= 85 ? 'clean' : score >= 65 ? 'ok' : 'uneven';
+  return { score, key, ratio: [l, 100 - l] };
 }
 
 function halves(st) {
@@ -138,6 +181,9 @@ function Wood({ id, poly, bias }) {
 }
 
 export default function App() {
+  const [lang, setLang] = useLang();
+  const L = T[lang];
+  useDocTitle(L.docTitle);
   const stRef = useRef(newStick());
   const drag = useRef(null);
   const anim = useRef(new Animated.Value(0)).current;
@@ -159,10 +205,10 @@ export default function App() {
     const r = judge(st);
     r.type = diagnose(st, r.score);
     const old = statsRef.current;
-    const types = { ...(old.types || {}), [r.type.name]: ((old.types || {})[r.type.name] || 0) + 1 };
+    const types = { ...(old.types || {}), [r.type.t.name]: ((old.types || {})[r.type.t.name] || 0) + 1 };
     const next = { count: old.count + 1, best: Math.max(old.best, r.score), god: old.god + (r.score >= 95 ? 1 : 0), types };
     const top = Object.entries(types).sort((a, b) => b[1] - a[1])[0];
-    r.top = top[1] >= 2 ?{ ...TYPES.find((x) => x.name === top[0]), n: top[1] } : null;
+    r.top = top[1] >= 2 ? { t: TYPES.find((x) => x.name === top[0]), n: top[1] } : null;
     r.newBest = r.score > old.best && old.count > 0;
     setStats(next);
     AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
@@ -224,7 +270,7 @@ export default function App() {
   const st = stRef.current;
   const tipY = st.pts[st.pts.length - 1].y;
   const started = tipY > NOTCH;
-  const [L, R] = st.done ? halves(st) : [null, null];
+  const [HL, HR] = st.done ? halves(st) : [null, null];
   const side = (dir) => ({
     transform: [
       { translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [0, dir * 30] }) },
@@ -235,8 +281,9 @@ export default function App() {
   return (
     <ScrollView ref={scrollRef} style={s.scroll} contentContainerStyle={s.root} scrollEnabled={!!result}>
       <StatusBar style="dark" />
-      <Text style={s.title}>わりばし</Text>
-      <Text style={s.stats}>割った数 {stats.count} 膳　ベスト {stats.best} 点　神割り {stats.god} 回</Text>
+      <LangToggle lang={lang} setLang={setLang} />
+      <Text style={s.title}>{L.title}</Text>
+      <Text style={s.stats}>{L.stats(stats)}</Text>
 
       <View style={s.area} {...pan.panHandlers}>
         {!st.done && (
@@ -251,10 +298,10 @@ export default function App() {
         {st.done && (
           <>
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, side(-1)]}>
-              <Svg width={AW} height={AH}><Wood id="left" poly={L} bias={st.bias} /></Svg>
+              <Svg width={AW} height={AH}><Wood id="left" poly={HL} bias={st.bias} /></Svg>
             </Animated.View>
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, side(1)]}>
-              <Svg width={AW} height={AH}><Wood id="right" poly={R} bias={st.bias} /></Svg>
+              <Svg width={AW} height={AH}><Wood id="right" poly={HR} bias={st.bias} /></Svg>
             </Animated.View>
           </>
         )}
@@ -263,25 +310,25 @@ export default function App() {
       <View style={s.bottom}>
         {!result ? (
           <Text style={s.hint}>
-            {started ? 'そのまま下まで！' : '割れ目を 上から下へ 指でなぞって割ろう'}
+            {started ? L.hintGo : L.hintStart}
             {'\n'}
-            <Text style={s.hintSub}>木目のかたむきに引っぱられるので、指で逆へ寄せてまっすぐに</Text>
+            <Text style={s.hintSub}>{L.hintSub}</Text>
           </Text>
         ) : (
           <View style={s.res}>
-            <Text style={[s.resTitle, result.score >= 95 && { color: '#C8102E' }]}>{result.title}</Text>
-            <Text style={s.resScore}>{result.score} 点{result.newBest ? '　🎉 ベスト更新' : ''}</Text>
-            <Text style={s.resSub}>{result.ratio ? `左右の太さ ${result.ratio[0]} : ${result.ratio[1]}` : result.sub}</Text>
+            <Text style={[s.resTitle, result.score >= 95 && { color: '#C8102E' }]}>{L.res[result.key]}</Text>
+            <Text style={s.resScore}>{L.score(result.score)}{result.newBest ? L.newBest : ''}</Text>
+            <Text style={s.resSub}>{result.ratio ? L.ratio(result.ratio[0], result.ratio[1]) : L.brokeSub}</Text>
             <View style={s.card}>
-              <Text style={s.cardHead}>割り方でわかる あなたの性格</Text>
-              <Text style={s.typeName}>{result.type.emoji} {result.type.name}</Text>
-              <Text style={s.typeText}>{result.type.text}</Text>
-              <Text style={s.basis}>{result.type.basis}</Text>
+              <Text style={s.cardHead}>{L.cardHead}</Text>
+              <Text style={s.typeName}>{result.type.t.emoji} {typeName(result.type.t, lang)}</Text>
+              <Text style={s.typeText}>{typeText(result.type.t, lang)}</Text>
+              <Text style={s.basis}>{L.basis(result.type.m)}</Text>
               {result.top && (
-                <Text style={s.topLine}>これまで {stats.count} 膳でいちばん多いのは「{result.top.emoji} {result.top.name}」（{result.top.n} 回）</Text>
+                <Text style={s.topLine}>{L.top(stats.count, `${result.top.t.emoji} ${typeName(result.top.t, lang)}`, result.top.n)}</Text>
               )}
             </View>
-            <Pressable style={s.btn} onPress={next}><Text style={s.btnText}>次の割り箸</Text></Pressable>
+            <Pressable style={s.btn} onPress={next}><Text style={s.btnText}>{L.next}</Text></Pressable>
           </View>
         )}
       </View>
@@ -299,7 +346,7 @@ const s = StyleSheet.create({
   basis: { fontSize: 11, color: '#8A7660', marginTop: 8 },
   topLine: { fontSize: 12, color: '#4A3420', marginTop: 8, textAlign: 'center' },
   title: { fontSize: 26, fontWeight: 'bold', color: '#4A3420', letterSpacing: 4 },
-  stats: { fontSize: 13, color: '#7A6650', marginTop: 4 },
+  stats: { fontSize: 13, color: '#7A6650', marginTop: 4, textAlign: 'center', paddingHorizontal: 16 },
   area: { width: AW, height: AH, marginTop: 8 },
   bottom: { minHeight: 150, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
   hint: { fontSize: 16, color: '#4A3420', textAlign: 'center', lineHeight: 26 },
