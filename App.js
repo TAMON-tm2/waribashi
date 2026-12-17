@@ -1,7 +1,7 @@
 // わりばし：割り箸を割るだけのゲーム
 // 割れ目を上から下へ指でなぞると割れる。木目のかたむきで割れ目が横へずれていくので、指で逆へ寄せてまっすぐ割る。
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Dimensions, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, Vibration, View } from 'react-native';
+import { Animated, Dimensions, Linking, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, Vibration, View } from 'react-native';
 import Svg, { ClipPath, Defs, G, Line, Polygon, Polyline } from 'react-native-svg';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StatusBar } from 'expo-status-bar';
@@ -98,7 +98,7 @@ const TYPES = [
 // 画面の言葉
 const T = {
   ja: {
-    title: 'わりばし', docTitle: 'わりばし｜割るだけゲーム',
+    title: 'わりばし', docTitle: 'わりばし｜割り方で性格診断',
     stats: (s) => `割った数 ${s.count} 膳　ベスト ${s.best} 点　神割り ${s.god} 回`,
     res: { god: '神割り！', clean: 'きれいに割れた', ok: 'まあまあ', uneven: 'ちょっといびつ', broke: '折れちゃった…' },
     brokeSub: '割れ目が横にそれました',
@@ -109,7 +109,19 @@ const T = {
     cardHead: '割り方でわかる あなたの性格',
     basis: (m) => `速さ ${m.sec.toFixed(1)} 秒・指で寄せた量 ${m.corr}・${m.early ? '途中で手を離した' : '最後までなぞった'}`,
     top: (n, t, k) => `これまで ${n} 膳でいちばん多いのは「${t}」（${k} 回）`,
-    next: '次の割り箸',
+    next: '次の割り箸', seeResult: '結果を見る',
+    round: (i, n) => `${i} / ${n} 膳目`,
+    finalTitle: (n) => `${n} 膳の結果`,
+    total: (t) => `合計 ${t} 点`,
+    avg: (a, g, max) => `${max} 点満点　平均 ${a} 点　神割り ${g} 回`,
+    bestTotal: '🎉 自己ベスト',
+    finalHead: (n) => `${n} 膳の割り方でわかる あなたの性格`,
+    finalCount: (k, n) => `${n} 膳のうち ${k} 回このタイプでした`,
+    record: (g, b) => `これまで ${g} ゲーム　最高 ${b} 点`,
+    again: (n) => `もう一度 ${n} 膳割る`,
+    share: '結果をXでシェア',
+    shareText: (score, diag, n) => `わりばし ${n}膳で${score}点「${diag}」でした。割り方で性格が分かるらしい #わりばし診断`,
+    shareUrl: 'https://tamon-tm2.github.io/waribashi/',
   },
   en: {
     title: 'Waribashi', docTitle: 'Waribashi | The chopstick-splitting game',
@@ -123,10 +135,38 @@ const T = {
     cardHead: 'What your split says about you',
     basis: (m) => `Speed ${m.sec.toFixed(1)}s · Steering ${m.corr} · ${m.early ? 'Let go early' : 'Traced to the end'}`,
     top: (n, t, k) => `Most common in your ${n} splits: "${t}" (${k} times)`,
-    next: 'Next pair',
+    next: 'Next pair', seeResult: 'See results',
+    round: (i, n) => `Pair ${i} of ${n}`,
+    finalTitle: (n) => `Your ${n} splits`,
+    total: (t) => `Total ${t} pts`,
+    avg: (a, g, max) => `Out of ${max}　Average ${a}　Perfect ${g}`,
+    bestTotal: '🎉 Personal best',
+    finalHead: (n) => `What your ${n} splits say about you`,
+    finalCount: (k, n) => `This type came up ${k} of ${n} times`,
+    record: (g, b) => `Games played ${g}　Best total ${b}`,
+    again: (n) => `Play again (${n} pairs)`,
+    share: 'Share result on X',
+    shareText: (score, diag, n) => `I scored ${score} over ${n} pairs on Waribashi — "${diag}". Apparently how you split chopsticks reveals your personality #webgamedev`,
+    shareUrl: 'https://tamon-tm2.github.io/waribashi/?lang=en',
   },
 };
 const typeName = (t, lang) => (lang === 'en' ? t.en[0] : t.name);
+const ROUND = 5; // 1 ゲームで割る膳数
+
+// 1 ゲームのまとめの性格：いちばん多く出たタイプ（同じ数なら TYPES の上にあるほう）
+function topOfGame(types) {
+  const cnt = {};
+  for (const t of types) cnt[t.name] = (cnt[t.name] || 0) + 1;
+  let best = null;
+  for (const t of TYPES) if (cnt[t.name] && (!best || cnt[t.name] > cnt[best.name])) best = t;
+  return { t: best, n: cnt[best.name] };
+}
+
+// X の投稿画面を開く（投稿はしない。文と URL を入れた状態で開くだけ）
+const shareOnX = (text, url) => {
+  const intent = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(text) + '&url=' + encodeURIComponent(url);
+  Linking.openURL(intent);
+};
 const typeText = (t, lang) => (lang === 'en' ? t.en[1] : t.text);
 
 // 診断：言葉は表示のときに選ぶので、ここでは当てはまったタイプと材料だけ返す
@@ -189,7 +229,9 @@ export default function App() {
   const anim = useRef(new Animated.Value(0)).current;
   const [, setTick] = useState(0);
   const [result, setResult] = useState(null);
-  const [stats, setStats] = useState({ count: 0, best: 0, god: 0 });
+  const [stats, setStats] = useState({ count: 0, best: 0, god: 0, games: 0, bestTotal: 0 });
+  const [game, setGame] = useState({ scores: [], types: [] }); // このゲームで割った分
+  const [final, setFinal] = useState(null); // 5 膳割り終えたときのまとめ
   const statsRef = useRef(stats);
   statsRef.current = stats;
 
@@ -212,6 +254,7 @@ export default function App() {
     r.newBest = r.score > old.best && old.count > 0;
     setStats(next);
     AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
+    setGame((g) => ({ scores: [...g.scores, r.score], types: [...g.types, r.type.t] }));
     setResult(r);
     setTimeout(() => scrollRef.current && scrollRef.current.scrollToEnd({ animated: true }), 700);
     if (Platform.OS === 'android') Vibration.vibrate(st.broke ? 80 : 25);
@@ -260,11 +303,31 @@ export default function App() {
   }
 
   function next() {
+    // 5 膳割り終えたら、まとめを出す
+    if (game.scores.length >= ROUND && !final) {
+      const total = game.scores.reduce((a, b) => a + b, 0);
+      const old = statsRef.current;
+      const ns = { ...old, games: (old.games || 0) + 1, bestTotal: Math.max(old.bestTotal || 0, total) };
+      setStats(ns);
+      AsyncStorage.setItem(KEY, JSON.stringify(ns)).catch(() => {});
+      setFinal({ total, top: topOfGame(game.types), newBest: total > (old.bestTotal || 0) && (old.games || 0) > 0 });
+      if (scrollRef.current) scrollRef.current.scrollTo({ y: 0, animated: false });
+      return;
+    }
     stRef.current = newStick();
     anim.setValue(0);
     setResult(null);
     setTick((t) => t + 1);
     if (scrollRef.current) scrollRef.current.scrollTo({ y: 0, animated: false });
+  }
+
+  function again() {
+    setGame({ scores: [], types: [] });
+    setFinal(null);
+    stRef.current = newStick();
+    anim.setValue(0);
+    setResult(null);
+    setTick((t) => t + 1);
   }
 
   const st = stRef.current;
@@ -279,12 +342,43 @@ export default function App() {
   });
 
   return (
-    <ScrollView ref={scrollRef} style={s.scroll} contentContainerStyle={s.root} scrollEnabled={!!result}>
+    <ScrollView ref={scrollRef} style={s.scroll} contentContainerStyle={s.root} scrollEnabled={!!result || !!final}>
       <StatusBar style="dark" />
       <LangToggle lang={lang} setLang={setLang} />
       <Text style={s.title}>{L.title}</Text>
       <Text style={s.stats}>{L.stats(stats)}</Text>
 
+      {final ? (
+        <View style={s.final}>
+          <Text style={s.finalTitle}>{L.finalTitle(ROUND)}</Text>
+          <Text style={s.finalTotal}>{L.total(final.total)}</Text>
+          <Text style={s.resSub}>
+            {L.avg(Math.round(final.total / ROUND), game.scores.filter((x) => x >= 95).length, ROUND * 100)}
+            {final.newBest ? `　${L.bestTotal}` : ''}
+          </Text>
+          <View style={s.scoreRow}>
+            {game.scores.map((x, i) => (
+              <View key={i} style={s.scoreCell}>
+                <Text style={s.scoreNo}>{i + 1}</Text>
+                <Text style={[s.scoreVal, x >= 95 && { color: '#C8102E' }]}>{x}</Text>
+              </View>
+            ))}
+          </View>
+          <View style={s.card}>
+            <Text style={s.cardHead}>{L.finalHead(ROUND)}</Text>
+            <Text style={s.typeName}>{final.top.t.emoji} {typeName(final.top.t, lang)}</Text>
+            <Text style={s.typeText}>{typeText(final.top.t, lang)}</Text>
+            <Text style={s.basis}>{L.finalCount(final.top.n, ROUND)}</Text>
+          </View>
+          <Pressable style={s.shareBtn} onPress={() => shareOnX(L.shareText(final.total, typeName(final.top.t, lang), ROUND), L.shareUrl)}>
+            <Text style={s.shareText}>{L.share}</Text>
+          </Pressable>
+          <Pressable style={s.btn} onPress={again}><Text style={s.btnText}>{L.again(ROUND)}</Text></Pressable>
+          <Text style={[s.stats, { marginTop: 10 }]}>{L.record(stats.games || 0, stats.bestTotal || 0)}</Text>
+        </View>
+      ) : (
+      <>
+      <Text style={s.round}>{L.round(Math.min(game.scores.length + (result ? 0 : 1), ROUND), ROUND)}</Text>
       <View style={s.area} {...pan.panHandlers}>
         {!st.done && (
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -328,10 +422,14 @@ export default function App() {
                 <Text style={s.topLine}>{L.top(stats.count, `${result.top.t.emoji} ${typeName(result.top.t, lang)}`, result.top.n)}</Text>
               )}
             </View>
-            <Pressable style={s.btn} onPress={next}><Text style={s.btnText}>{L.next}</Text></Pressable>
+            <Pressable style={s.btn} onPress={next}>
+              <Text style={s.btnText}>{game.scores.length >= ROUND ? L.seeResult : L.next}</Text>
+            </Pressable>
           </View>
         )}
       </View>
+      </>
+      )}
     </ScrollView>
   );
 }
@@ -355,6 +453,16 @@ const s = StyleSheet.create({
   resTitle: { fontSize: 28, fontWeight: 'bold', color: '#4A3420' },
   resScore: { fontSize: 18, color: '#4A3420', marginTop: 2 },
   resSub: { fontSize: 13, color: '#7A6650', marginTop: 2 },
+  round: { fontSize: 14, fontWeight: 'bold', color: '#8B5A2B', marginTop: 6 },
+  final: { alignItems: 'center', paddingHorizontal: 20, marginTop: 18, width: '100%', maxWidth: 380 },
+  finalTitle: { fontSize: 16, color: '#7A6650' },
+  finalTotal: { fontSize: 28, fontWeight: 'bold', color: '#4A3420', marginTop: 4 },
+  scoreRow: { flexDirection: 'row', marginTop: 12, borderWidth: 1, borderColor: '#E3D3B8', borderRadius: 10, overflow: 'hidden', backgroundColor: '#FFFBF3' },
+  scoreCell: { width: 54, alignItems: 'center', paddingVertical: 6, borderRightWidth: 1, borderColor: '#E3D3B8' },
+  scoreNo: { fontSize: 11, color: '#8A7660' },
+  scoreVal: { fontSize: 18, fontWeight: 'bold', color: '#4A3420' },
+  shareBtn: { marginTop: 12, backgroundColor: '#111', borderRadius: 22, paddingVertical: 10, paddingHorizontal: 26 },
+  shareText: { color: '#FFF', fontSize: 15, fontWeight: 'bold' },
   btn: { marginTop: 12, backgroundColor: '#8B5A2B', borderRadius: 22, paddingVertical: 11, paddingHorizontal: 36 },
   btnText: { color: '#FFF', fontSize: 16, fontWeight: 'bold' },
 });

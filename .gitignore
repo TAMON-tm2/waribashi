@@ -7,3 +7,4 @@ web-build/
 # 秘密の設定（API キーなど）は上げない
 .env
 .env.*
+!.env.example
