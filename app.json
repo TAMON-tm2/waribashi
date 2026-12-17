@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "わりばし",
+    "slug": "waribashi",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "owner": "tamonitlab",
+    "extra": {
+      "eas": {
+        "projectId": "eefb32b3-1425-423c-8642-669bbb8fbead"
+      }
+    }
+  }
+}
